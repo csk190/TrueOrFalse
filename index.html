@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>진실게임</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            touch-action: manipulation; /* 모바일에서 더블 탭 확대 방지 */
+        }
+        .card {
+            perspective: 1000px;
+            cursor: pointer;
+            transition: transform 0.2s ease-in-out;
+        }
+        .card:hover {
+            transform: scale(1.05);
+        }
+        .card-inner {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            transition: transform 0.6s;
+            transform-style: preserve-3d;
+        }
+        .card.flipped .card-inner {
+            transform: rotateY(180deg);
+        }
+        .card-front, .card-back {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            -webkit-backface-visibility: hidden;
+            backface-visibility: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 0.5rem;
+        }
+        .card-back {
+            transform: rotateY(180deg);
+            padding: 0.75rem; /* 내용에 더 많은 공간을 주기 위해 패딩을 조정합니다. */
+            text-align: center;
+            flex-direction: column; /* 내용을 세로로 정렬합니다. */
+            justify-content: space-between; /* 내용(텍스트와 버튼) 사이에 공간을 배분합니다. */
+        }
+        /* 게임 결과에 따른 카드 색상 */
+        .correct-fact { background-color: #3b82f6; color: white; } /* 파란색: 진실 정답 */
+        .incorrect-guess { background-color: #ef4444; color: white; } /* 빨간색: 추측 실패 */
+        .fiction-revealed { background-color: #6b7280; color: white; } /* 회색: 거짓으로 밝혀짐 */
+        
+        #game-board:not(.game-over) .card.answered {
+            pointer-events: none;
+            opacity: 0.8;
+        }
+        .game-over .card {
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 flex flex-col items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-2xl mx-auto text-center">
+        <h1 class="text-3xl md:text-4xl font-bold text-slate-800 mb-2">진실게임</h1>
+        <p class="text-slate-600 mb-6">카드를 뒤집어 내용이 '진실'인지 '거짓'인지 맞춰보세요.<br class="hidden sm:block">진실인 사실을 찾아 3줄 빙고를 완성하면 승리합니다!</p>
+        
+        <div id="game-board" class="grid grid-cols-5 grid-rows-5 gap-2 md:gap-3 aspect-square mb-6">
+            <!-- 게임 카드는 JavaScript로 생성됩니다 -->
+        </div>
+
+        <button id="reset-button" class="bg-indigo-600 text-white font-bold py-3 px-8 rounded-lg hover:bg-indigo-700 transition-colors shadow-md text-lg">
+            새 게임 시작
+        </button>
+
+        <!-- 게임 결과 메시지 모달 -->
+        <div id="modal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center hidden">
+            <div class="bg-white p-8 rounded-lg shadow-2xl text-center transform transition-all scale-95 opacity-0" id="modal-content">
+                <h2 id="modal-title" class="text-3xl font-bold mb-4">승리를 축하합니다!</h2>
+                <p id="modal-text" class="text-slate-700 mb-6">멋지게 한 줄을 완성하셨네요!</p>
+                <button id="modal-close" class="bg-indigo-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-indigo-700 transition-colors">
+                    다시하기
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const gameBoard = document.getElementById('game-board');
+        const resetButton = document.getElementById('reset-button');
+        const modal = document.getElementById('modal');
+        const modalContent = document.getElementById('modal-content');
+        const modalClose = document.getElementById('modal-close');
+        
+        // 인터넷에 떠도는 사실과 거짓 목록
+        const statements = [
+            { text: "금붕어의 기억력은 3초보다 길다.", isFact: true },
+            { text: "에펠탑은 여름에 온도로 인해 키가 약간 커진다.", isFact: true },
+            { text: "꿀은 수천 년이 지나도 상하지 않는다.", isFact: true },
+            { text: "땅콩은 견과류가 아니라 콩과 식물에 속한다.", isFact: true },
+            { text: "토마토는 식물학적으로 과일이다.", isFact: true },
+            { text: "남극 대륙은 지구상에서 가장 큰 사막이다.", isFact: true },
+            { text: "모나리자 그림에는 눈썹이 없다.", isFact: true },
+            { text: "문어의 피는 파란색이다.", isFact: true },
+            { text: "인간의 DNA와 바나나의 DNA는 약 50% 일치한다.", isFact: true },
+            { text: "악어는 돌을 삼켜서 더 깊이 잠수하는 데 사용한다.", isFact: true },
+            { text: "고대 로마인들은 게걸스럽게 먹기 위해 구토 방(vomitorium)을 사용했다.", isFact: false },
+            { text: "나폴레옹 보나파르트는 키가 매우 작았다.", isFact: false },
+            { text: "바이킹은 머리에 뿔이 달린 투구를 썼다.", isFact: false },
+            { text: "만리장성은 우주에서 맨눈으로 볼 수 있는 유일한 인공 건축물이다.", isFact: false },
+            { text: "사람은 잠을 자는 동안 무의식적으로 1년에 평균 8마리의 거미를 먹는다.", isFact: false },
+            { text: "박쥐는 시력이 없는 장님이다.", isFact: false },
+            { text: "변기 물은 북반구와 남반구에서 반대 방향으로 내려간다.", isFact: false },
+            { text: "사람의 혀는 부위별로 느끼는 맛이 정해져 있다.", isFact: false },
+            { text: "낙타는 등에 있는 혹은 물을 저장하기 위한 공간이다.", isFact: false },
+            { text: "해바라기는 하루 종일 해를 따라 고개를 돌린다.", isFact: false },
+            { text: "번개는 같은 장소에 두 번 다시 치지 않는다.", isFact: false },
+            { text: "카멜레온은 주변 환경에 맞춰 위장하기 위해 색을 바꾼다.", isFact: false },
+            { text: "유리는 매우 느리게 흐르는 액체 상태이다.", isFact: false },
+            { text: "인간은 뇌의 10%만 사용한다.", isFact: false },
+            { text: "당근을 많이 먹으면 야간 시력이 좋아진다.", isFact: false },
+            { text: "코끼리는 쥐를 무서워한다.", isFact: false },
+            { text: "물의 끓는점은 항상 섭씨 100도이다.", isFact: false },
+            { text: "닌텐도는 원래 카드 게임 회사로 시작했다.", isFact: true},
+            { text: "스카치 테이프를 어둠 속에서 뗄 때 빛이 난다.", isFact: true},
+            { text: "딸기는 '베리'류 과일이 아니다.", isFact: true},
+        ];
+
+        let boardState = Array(5).fill(null).map(() => Array(5).fill(0));
+        let isGameOver = false;
+
+        // 배열을 무작위로 섞는 함수
+        function shuffle(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        }
+
+        function initGame() {
+            gameBoard.innerHTML = '';
+            boardState = Array(5).fill(null).map(() => Array(5).fill(0));
+            isGameOver = false;
+            gameBoard.classList.remove('game-over');
+            
+            const shuffledStatements = shuffle([...statements]).slice(0, 25);
+
+            for (let i = 0; i < 5; i++) {
+                for (let j = 0; j < 5; j++) {
+                    const index = i * 5 + j;
+                    const statement = shuffledStatements[index];
+                    
+                    const card = document.createElement('div');
+                    card.classList.add('card');
+                    card.dataset.row = i;
+                    card.dataset.col = j;
+                    card.dataset.isFact = statement.isFact;
+
+                    card.innerHTML = `
+                        <div class="card-inner">
+                            <div class="card-front bg-white shadow-md flex items-center justify-center p-2 text-center text-indigo-600 font-bold">
+                                카드 뒤집기
+                            </div>
+                            <div class="card-back bg-slate-200 text-slate-800">
+                                <p class="flex-grow flex items-center justify-center text-sm leading-tight">${statement.text}</p>
+                                <div class="flex-shrink-0 flex justify-center gap-2">
+                                    <button class="guess-btn bg-blue-500 text-white text-xs px-3 py-1 rounded hover:bg-blue-600" data-guess="true">진실</button>
+                                    <button class="guess-btn bg-red-500 text-white text-xs px-3 py-1 rounded hover:bg-red-600" data-guess="false">거짓</button>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    card.addEventListener('click', handleCardClick);
+                    gameBoard.appendChild(card);
+                }
+            }
+        }
+
+        function handleCardClick(e) {
+            const card = e.currentTarget;
+            // 게임이 끝났거나 이미 답변한 카드는 클릭할 수 없습니다.
+            if (isGameOver || card.classList.contains('answered')) return;
+
+            // '진실' 또는 '거짓' 버튼을 클릭했을 때의 처리
+            if (e.target.classList.contains('guess-btn')) {
+                const row = parseInt(card.dataset.row);
+                const col = parseInt(card.dataset.col);
+                const isFact = card.dataset.isFact === 'true';
+                const userGuess = e.target.dataset.guess === 'true';
+
+                card.classList.add('answered'); // 다시 클릭하지 못하도록 'answered' 클래스 추가
+                
+                const cardBack = card.querySelector('.card-back');
+                
+                let resultText = '';
+                const isCorrect = (userGuess && isFact) || (!userGuess && !isFact);
+
+                if (isCorrect) {
+                    resultText = '정답!';
+                    if (userGuess && isFact) {
+                        // '진실'을 맞혔을 때
+                        cardBack.classList.add('correct-fact');
+                        boardState[row][col] = 1;
+                        checkWin();
+                    } else {
+                        // '거짓'을 맞혔을 때 (정답이지만 빙고에는 포함되지 않음)
+                        cardBack.classList.add('fiction-revealed');
+                    }
+                } else {
+                    // 추측이 틀렸을 때
+                    resultText = '오답!';
+                    cardBack.classList.add('incorrect-guess');
+                }
+                
+                // 카드 뒷면 내용을 '정답!' 또는 '오답!'으로 변경합니다.
+                cardBack.innerHTML = `<div class="flex items-center justify-center h-full text-2xl font-bold">${resultText}</div>`;
+                
+            } else {
+                // 버튼이 아닌 카드의 다른 부분을 클릭했을 때 카드를 뒤집음
+                card.classList.add('flipped');
+            }
+        }
+
+        function checkWin() {
+            if (isGameOver) return;
+            let lineCount = 0;
+            
+            // 가로, 세로 확인
+            for (let i = 0; i < 5; i++) {
+                if (boardState[i].reduce((a, b) => a + b) === 5) lineCount++; // 가로
+                if (boardState.reduce((sum, row) => sum + row[i], 0) === 5) lineCount++; // 세로
+            }
+
+            // 대각선 확인
+            const diag1 = boardState[0][0] + boardState[1][1] + boardState[2][2] + boardState[3][3] + boardState[4][4];
+            const diag2 = boardState[0][4] + boardState[1][3] + boardState[2][2] + boardState[3][1] + boardState[4][0];
+            if (diag1 === 5) lineCount++;
+            if (diag2 === 5) lineCount++;
+            
+            if (lineCount >= 3) {
+                isGameOver = true;
+                gameBoard.classList.add('game-over');
+                showModal('승리!', '축하합니다! 3줄 빙고를 완성하셨습니다!');
+            }
+        }
+
+        function showModal(title, text) {
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-text').textContent = text;
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                modalContent.classList.remove('scale-95', 'opacity-0');
+            }, 10);
+        }
+
+        function hideModal() {
+            modalContent.classList.add('scale-95', 'opacity-0');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+            }, 200);
+        }
+
+        resetButton.addEventListener('click', initGame);
+        modalClose.addEventListener('click', () => {
+            hideModal();
+            initGame();
+        });
+
+        // 초기 게임 시작
+        initGame();
+    </script>
+</body>
+</html>
+
+
+
+
+
